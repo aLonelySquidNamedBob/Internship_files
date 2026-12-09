@@ -340,6 +340,16 @@ class AtmosphereSpec:
     logg: float | None = None
 
 
+@dataclass(frozen=True)
+class NLTESpecies:
+    """One NLTE element of nlte_infofile.dat when LineSynth gets a list instead of the fitted element (e.g. H for the
+    Balmer lines); bsyn computes the elements that are not listed in LTE."""
+    Z: int
+    element: str
+    model_atom: Path               # the model atom file
+    dc: Path                       # its departure coefficients (ascii), on the log tau500 scale of the atmosphere
+
+
 # ---------------------------------------------------------------------------
 # Turbospectrum wrappers
 # ---------------------------------------------------------------------------
@@ -357,7 +367,8 @@ class LineSynth:
     """babsma once for [wmin, wmax], then bsyn + faltbon per abundance (cached)."""
 
     def __init__(self, cfg: StarConfig, atm: AtmosphereSpec, wmin: float, wmax: float,
-                 workdir: Path, log: Path):
+                 workdir: Path, log: Path, nlte_species: list[NLTESpecies] | None = None):
+        """nlte_species: the elements of nlte_infofile.dat; None = the fitted element alone (cfg, atm.dc)."""
         self.cfg, self.atm = cfg, atm
         self.wmin, self.wmax = round(wmin, 3), round(wmax, 3)
         self.workdir, self.log = workdir, log
@@ -371,13 +382,29 @@ class LineSynth:
             (workdir / "DATA").symlink_to(TS_DATA)
         self.opac = workdir / "cont.opac"
         self.nlte_info = workdir / "nlte_infofile.dat"
-        self.nlte_info.write_text(
-            "#\n# path for model atom files\n"
-            f"{cfg.atom_path}/\n"
-            "# path for departure files\n"
-            f"{atm.dc.parent}/\n"
-            f"{cfg.Z} '{cfg.element}' 'nlte' '{cfg.model_atom}' '{atm.dc.name}' 'ascii'\n"
-        )
+        if nlte_species is None:
+            self.nlte_info.write_text(
+                "#\n# path for model atom files\n"
+                f"{cfg.atom_path}/\n"
+                "# path for departure files\n"
+                f"{atm.dc.parent}/\n"
+                f"{cfg.Z} '{cfg.element}' 'nlte' '{cfg.model_atom}' '{atm.dc.name}' 'ascii'\n"
+            )
+        else:
+            # bsyn reads every model atom from one directory and every DC file from one directory: link them into nlte/
+            ndir = workdir / "nlte"
+            ndir.mkdir(exist_ok=True)
+            entries = []
+            for s in nlte_species:
+                atom, dc = ndir / f"{s.element}.atom", ndir / f"{s.element}_dc.dat"
+                for link, target in ((atom, s.model_atom), (dc, s.dc)):
+                    if not Path(target).exists():
+                        raise FileNotFoundError(target)
+                    link.unlink(missing_ok=True)
+                    link.symlink_to(Path(target).resolve())
+                entries.append(f"{s.Z} '{s.element}' 'nlte' '{atom.name}' '{dc.name}' 'ascii'\n")
+            self.nlte_info.write_text("#\n# path for model atom files\n" f"{ndir}/\n"
+                                      "# path for departure files\n" f"{ndir}/\n" + "".join(entries))
         run_program(BABSMA, self._babsma_input(), log, workdir)
 
     def _individual_abundances(self, fe: float | None = None) -> str:
@@ -1851,7 +1878,7 @@ def plot_overview(rows: list[dict], run_dir: Path, path: Path, windows: dict[str
     el = str(rows[0].get("species", "Fe")).split()[0] if rows else "Fe"
     windows, marks = windows or {}, marks or {}
     nrows = -(-len(rows) // ncols)
-    head = 1.55                                           # inches for the figure title above the first row
+    head = 1.75                                           # inches for the figure title above the first row
     row_h = 2.35                                          # inches per row (three-line panel titles)
     fs = fit_settings or {}
     fitted = dict(rv=fs.get("fit_rv", True),              # older runs: these were always fitted / never
@@ -1933,14 +1960,14 @@ def plot_overview(rows: list[dict], run_dir: Path, path: Path, windows: dict[str
     for ax in list(axes.flat)[len(rows):]:
         ax.axis("off")
     fig.suptitle(f"{title}\n{totals}\npanel colour: black used, grey sigma-clipped, red rejected "
-                 f"(quality cuts or by hand);  orange text: flagged by hand (still used);  grey band: fit_left..fit_right;  dashed: fit region;  light grey points: outside it;  cyan: no-{el} profile;  "
+                 f"(quality cuts or by hand); orange text: flagged by hand (still used);  \ngrey band: fit_left..fit_right;  dashed: fit region;  light grey points: outside it;  cyan: no-{el} profile;  "
                  + (f"red band: A({el}) +/- {fs['abund_band_offset']:g} dex;  " if fs.get("abund_band") else "") +
-                 "bottom trace: obs - fit;  green rings: continuum pixels (median_clip), orange crosses: clipped;  "
+                 "\nbottom trace: obs - fit;  green rings: continuum pixels (median_clip), orange crosses: clipped;  "
                  "black line: c\n"
                  f"per panel: RV shift [km/s], b = extra broadening [km/s, faltbon {profile or 'FWHM'} argument], c = continuum "
                  "factor; (fixed) = not fitted in this run", fontsize=10,
                  y=1 - 0.25 / (row_h * nrows + head), va="top")
     fig.subplots_adjust(left=0.02, right=0.99, bottom=0.02, top=1 - head / (row_h * nrows + head),
-                        wspace=0.18, hspace=0.5)
+                        wspace=0.1, hspace=0.3)
     fig.savefig(path, dpi=120)
     plt.close(fig)
