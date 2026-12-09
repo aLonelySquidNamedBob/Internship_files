@@ -6,7 +6,9 @@ Run it as a plain script: edit the settings below, then `python find_stellar_par
 
 What it does (one pass, nothing is iterated, so a run is fully set by the settings below):
   1. interpolates a MARCS atmosphere + Fe departure coefficients at (TEFF, LOGG, FEH) with
-     interp_nlte_2.py; the departure coefficients are computed for A(Fe) = 7.45 + FEH (SOLAR_FE),
+     interp_nlte_3.py; the departure coefficients are computed for A(Fe) = 7.45 + FEH (SOLAR_FE). Where the DC grid
+     has a hole, the atmosphere and the DCs are interpolated separately (DCs at the closest logg the grid brackets,
+     put on the atmosphere's tau scale; see DECOUPLE_DC),
   2. fits A(Fe) line by line with fe_line_fit.fit_lines (see fe_line_fit.py for the method),
   3. writes the per-line table and a summary: mean A(Fe I), A(Fe II), their difference and the
      slopes of A(Fe I) against excitation potential and reduced EW, plus the REW slope of the Fe II lines alone
@@ -34,7 +36,8 @@ Everything goes to  ~/NICO/runs/<star>/fe_abundance/T<teff>_g<logg>_v<vmic>_z<fe
                          when abund_band is on); synth/ holds the synthetic spectrum of every trial
                          abundance (.spec from bsyn, .cvl after the instrumental profile) and chi2_curve.csv the
                          chi^2, RV shift, broadening and continuum fitted at each of them
-    atm/                 the interpolated atmosphere and departure coefficients
+    atm/                 the interpolated atmosphere and departure coefficients, interpolation.yaml (how: coupled, or
+                         decoupled with the DC parameters), dc_source/ (decoupled: the DCs before the tau swap)
 
 run_point() does one parameter set, so a Teff/logg/vmic grid is a loop over it (see the end of main()).
 
@@ -82,9 +85,9 @@ from fe_line_fit import (HOME, RUNS_DIR, SOLAR_FE, TS_DIR, AtmosphereSpec, FitSe
 
 SELECTED_STAR = "TIC396792499"
 
-TEFF = 4670                          # K
-LOGG = 1.20                          # dex (cgs)
-VMIC = 1.30                          # km/s
+TEFF = 4681                          # K
+LOGG = 1.17                          # dex (cgs)
+VMIC = 1.35                          # km/s
 FEH = -2.21                          # [Fe/H] of the atmosphere; also sets A(Fe) = 7.45 + FEH for the departure coeffs
 NLTE = "T"                          # "T" = NLTE, "F" = LTE
 VMAC = 6.5
@@ -92,7 +95,7 @@ VMAC = 6.5
 MASS = None                          # MARCS mass: None -> from `model_atmosphere` in stars.yaml (1.0 = spherical,
                                      # 0.0 = plane-parallel)
 RUN_NOTE = ""                        # what is special about this run, e.g. "vmic 1.8" / "alt linelist"; goes into summary.yaml
-LINE_FILE = "data/selected_lines/TIC396792499/fe_II_kept_lines.csv"                     # None -> `selected_lines` in stars.yaml, else data/selected_lines/<star>/fe_kept_lines.csv
+LINE_FILE = None                     # None -> `selected_lines` in stars.yaml, else data/selected_lines/<star>/fe_kept_lines.csv
 FIT_SETTINGS = FitSettings(          # all options and their meaning: class FitSettings in fe_line_fit.py
     n_jobs=10,
     half_window=0.8,                 # default fit region = line centre +/- this [A] at window_ref_wavelength, scaled
@@ -116,7 +119,7 @@ FIT_SETTINGS = FitSettings(          # all options and their meaning: class FitS
     cont_method="median_clip",       # "lsq": scale fitted with the line (prior cont_prior); "median_clip": c = clipped
                                      # median of obs/synth over pixels with synthetic depth < cont_depth_max, then
                                      # fixed (continuum pixels drawn in the plots; see FitSettings)
-    fit_region="line",             # pixels in chi^2: "window" (+/- half_window), "line" (fit_left..fit_right of
+    fit_region="window",             # pixels in chi^2: "window" (+/- half_window), "line" (fit_left..fit_right of
                                      # the CSV) or "core" (+/- core_half_width, 0.04 A)
     a_step_warm=0.10,                # initial A(Fe) bracket half-width, when warm-started from a previous result
     a_tol=0.001,
@@ -144,7 +147,7 @@ ABUNDANCE_OVERRIDES = {              # element: A(X) (log eps, H = 12), or None 
 }
 USE_ISOTOPE_RATIOS = True            # 12C/13C from `isotope_ratios: C12_C13` in the reference file (bsyn ISOTOPES);
                                      # False, USE_REFERENCE_ABUNDANCES = False or no ratio given: solar mix (~89)
-KEEP_LINE_FILES = True               # keep lines/<line>/ (fit.png, bestfit.csv, synth/, chi2_curve.csv)
+KEEP_LINE_FILES = False               # keep lines/<line>/ (fit.png, bestfit.csv, synth/, chi2_curve.csv)
 
 # Line flags (line_id: reason; reason "reject..." = left out, anything else = marked only) are read from this
 # file; None -> fe_line_flags.yaml next to the line CSV. review_fits.py writes it.
@@ -171,28 +174,64 @@ BOUNDS = dict(teff=(3800, 7500), logg=(0.0, 5.0), vmic=(0.3, 3.5), feh=(-4.5, 0.
 JACOBIAN_FROM = None                 # tune.yaml of an earlier tuning (e.g. before rejecting lines in review_fits.py):
                                      # reuse its Jacobian and skip the finite-difference runs
 
-# The interpolator: interp_nlte_2.py is the copy of T. Merle's interp_nlte.py that reads INTERP_OPATH / INTERP_PLOT /
-# INTERP_INTERACTIVE from the environment; interpol_modeles_nlte (Fortran) sits next to it. The script expects st/s,
-# st/p and dc/ in its working directory, so every call runs in a fresh scratch directory with those three linked to
-# the grids below (this also keeps its temporary files out of the data directory).
+# The interpolator: interp_nlte_3.py is the copy of T. Merle's interp_nlte.py that reads INTERP_OPATH / INTERP_PLOT /
+# INTERP_INTERACTIVE from the environment and checks the eight corners of its bracket (model atmosphere + departure
+# coefficients); interpol_modeles_nlte (Fortran) sits next to it. The script expects st/s, st/p and dc/ in its working
+# directory, so every call runs in a fresh scratch directory with those three linked to the grids below (this also
+# keeps its temporary files out of the data directory).
 INTERP_DIR = HOME / "data" / "original" / "NLTE"
 INTERP_SCRIPT = INTERP_DIR / "interp_nlte_3.py"
+INTERP_LTE = TS_DIR / "interpolator" / "interpol_modeles"   # the same interpolation, without departure coefficients
 MARCS_SPH = HOME / "data" / "original" / "atm" / "MARCS_st_sph_t02_mod"
 MARCS_PPL = HOME / "data" / "original" / "atm" / "MARCS_st_ppl_t01_mod"
 DC_GRID = INTERP_DIR / "dc"
 LOGG_MAX_SPHERICAL = 3.5             # the spherical MARCS grid stops at logg = 3.5
 
+# Decoupled atmosphere / departure coefficients (DCs). The Fe DC grid has holes the MARCS grid does not have (no DCs
+# e.g. for 4500 K at logg 0.5 and 1.0 with [Fe/H] = -3.00, or 4750 K at logg 0.5 with [Fe/H] = -3.00 and -2.50), so
+# interp_nlte_3.py cannot bracket some points whose atmosphere exists (HD115444 below logg 1.0). Decoupled:
+#   atmosphere  interpolated alone at the requested Teff / logg by interpol_modeles (the same interpolation, no DCs),
+#               at FEH, or at the nearest [Fe/H] the MARCS grid can bracket (there are no [Fe/H] = -4.00 models at
+#               logg 0.5 below 4750 K, so logg < 1.0 needs [Fe/H] >= -3.00 there);
+#   DCs         interp_nlte_3.py at the same Teff and [Fe/H], logg moved to the closest value the DC grid brackets.
+#               logg is the axis the Fe DCs care least about: in log b of the lower levels of the HD115444 lines,
+#               0.5 dex of logg ~ 0.004 dex, 1 dex of [Fe/H] ~ 0.03 (Fe I) / 0.04 (Fe II), 500 K ~ 0.065;
+#   tau scale   bsyn stops unless the depth scale of the DC file is the atmosphere's log tau500 (to 1e-5), so the DC
+#               file gets the atmosphere's tau500 column (copied as text). The DCs stay per depth point, i.e. at the
+#               same log tauRoss: every MARCS model has the same tauRoss grid and interpol_modeles_nlte mixes DCs so.
+# The chemical composition (babsma / bsyn METALLICITY, the reference abundances, A(Fe) of the DCs) stays at FEH; only
+# the structure of the atmosphere may come from another [Fe/H]. What was used is printed and written to
+# atm/interpolation.yaml and to `interpolation:` in summary.yaml.
+DECOUPLE_DC = "auto"                 # "auto": when interp_nlte_3.py cannot bracket the point, or had to widen its
+                                     # bracket for missing DCs while MARCS has the tight one (it then interpolates the
+                                     # atmosphere over the wide bracket too: at HD115444's 4540 / 1.0 / -3.08 that is
+                                     # [Fe/H] -4.00..-2.50, which raises A(Fe II) - A(Fe I) by ~0.02 dex; its DCs are
+                                     # kept and only the atmosphere is rebuilt). True: always. False: never
+                                     # (interp_nlte_3.py alone, as before: the run stops at a hole)
+DC_PARAMS = {}                       # fixed DC parameters, e.g. dict(logg=1.0); keys teff / logg / feh, missing ones
+                                     # follow the run. Non-empty = decoupled
+ATM_FEH = None                       # [Fe/H] of the atmosphere structure only, e.g. -3.00; None = FEH, or the nearest
+                                     # [Fe/H] with a MARCS bracket. A number = decoupled
+DC_MAX_LOGG_SHIFT = 0.5              # automatic search: the DC logg may differ from LOGG by at most this [dex]
+ATM_MAX_FEH_SHIFT = 0.5              # automatic search: the atmosphere [Fe/H] may differ from FEH by at most this [dex]
+
+# MARCS grid axes for mass 0.0 (plane-parallel) and 1.0 (spherical), as in interp_nlte_3.py
+GRID_TEFF = np.array([2500, 2600, 2700, 2800, 2900, 3000, 3100, 3200, 3300, 3400, 3500, 3600, 3700, 3800, 3900, 4000,
+                      4250, 4500, 4750, 5000, 5250, 5500, 5750, 6000, 6250, 6500, 6750, 7000, 7250, 7500, 7750, 8000],
+                     dtype=float)
+GRID_LOGG = np.array([-0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5])
+GRID_FEH = np.array([-5.00, -4.00, -3.00, -2.50, -2.00, -1.50, -1.00, -0.75, -0.50, -0.25, 0.00, 0.25, 0.50, 0.75,
+                     1.00])
+
 
 # ---------------------------------------------------------------------------
-# Atmosphere interpolation (calls interp_nlte_2.py)
+# Atmosphere interpolation (interp_nlte_3.py; decoupled: interpol_modeles + interp_nlte_3.py)
 # ---------------------------------------------------------------------------
 
-def make_atmosphere(teff: float, logg: float, feoh: float, abund: float, mass: float,
-                    element: str, vmic: float, outdir: Path) -> AtmosphereSpec:
+def _interp_nlte(teff: float, logg: float, feoh: float, abund: float, mass: float, element: str,
+                 outdir: Path) -> subprocess.CompletedProcess:
+    """One call of interp_nlte_3.py (atmosphere + DCs); its outputs go to outdir."""
     outdir.mkdir(parents=True, exist_ok=True)
-    for f in (INTERP_SCRIPT, INTERP_DIR / "interpol_modeles_nlte", MARCS_SPH, MARCS_PPL, DC_GRID / element):
-        if not f.exists():
-            raise SystemExit(f"{f} not found: check the interpolator paths at the top of this script")
     env = dict(os.environ, INTERP_OPATH=str(outdir), INTERP_PLOT="0", INTERP_INTERACTIVE="0", MPLBACKEND="Agg")
     env["PATH"] = os.pathsep.join([str(INTERP_DIR), str(TS_DIR / "interpolator"), env.get("PATH", "")])
     cmd = [sys.executable, str(INTERP_SCRIPT), f"{mass:.1f}", str(int(round(teff))), f"{logg:.2f}",
@@ -203,15 +242,311 @@ def make_atmosphere(teff: float, logg: float, feoh: float, abund: float, mass: f
         (tmp / "st" / "s").symlink_to(MARCS_SPH)
         (tmp / "st" / "p").symlink_to(MARCS_PPL)
         (tmp / "dc").symlink_to(DC_GRID)
-        proc = subprocess.run(cmd, cwd=tmp, env=env, capture_output=True, text=True)
-    ints, dcs = sorted(outdir.glob("*.int")), sorted(outdir.glob("*_dc.dat"))
-    if proc.returncode != 0 or len(ints) != 1 or len(dcs) != 1:
-        raise RuntimeError(
-            f"interpolation failed for Teff={teff:.0f} logg={logg:.2f} [Fe/H]={feoh:.2f} A({element})={abund:.2f}\n"
-            f"command: {' '.join(cmd)}\n--- stdout (tail) ---\n{proc.stdout[-1500:]}\n--- stderr (tail) ---\n{proc.stderr[-1500:]}")
-    p = parse_atm_name(ints[0].name)
-    return AtmosphereSpec(atm=ints[0], dc=dcs[0], feoh=p["feoh"], alpha_fe=p["alpha_fe"], vmic=float(vmic),
-                          teff=float(teff), logg=float(logg))
+        return subprocess.run(cmd, cwd=tmp, env=env, capture_output=True, text=True, errors="replace")
+
+
+def _interp_outputs(outdir: Path) -> tuple[list[Path], list[Path]]:
+    return sorted(outdir.glob("*.int")), sorted(outdir.glob("*_dc.dat"))
+
+
+def _interp_error(what: str, proc: subprocess.CompletedProcess) -> RuntimeError:
+    return RuntimeError(f"{what}\ncommand: {' '.join(proc.args)}\n--- stdout (tail) ---\n{proc.stdout[-1500:]}\n"
+                        f"--- stderr (tail) ---\n{proc.stderr[-1500:]}")
+
+
+def _interp_report(stdout: str) -> dict:
+    """Bracket, unusable corners and widening, as printed by interp_nlte_3.py."""
+    rep = dict(bracket={}, missing=[], widened=None)
+    labels = dict(teff="Teff_min, Teff_max:", logg="logg_min, logg_max:", feh="[Fe/H]_min, [Fe/H]_max:")
+    for ln in stdout.splitlines():
+        s = ln.strip()
+        for k, lab in labels.items():
+            if s.startswith(lab):
+                rep["bracket"][k] = [float(x) for x in s[len(lab):].replace(",", " ").split()]
+        if s.startswith("Teff=") and ": no " in s:
+            rep["missing"].append(s)
+        if s.startswith("Widening the bracket"):
+            rep["widened"] = s.rstrip(":").replace("Widening the bracket", "widened")
+    return rep
+
+
+def _fmt_bracket(b: dict) -> str:
+    """'Teff 4500..4750 | logg +1.0 | [Fe/H] -4.00..-2.50' from {teff: [lo, hi], logg: ..., feh: ...}."""
+    if set(b) != {"teff", "logg", "feh"}:
+        return "?"
+    def rng(lo, hi, f):
+        return format(lo, f) if lo == hi else f"{format(lo, f)}..{format(hi, f)}"
+    return (f"Teff {rng(*b['teff'], '.0f')} | logg {rng(*b['logg'], '+.1f')} | "
+            f"[Fe/H] {rng(*b['feh'], '+.2f')}")
+
+
+def _alpha_fe(feoh: float) -> float:
+    """[alpha/Fe] of the standard MARCS composition (as interp_nlte_3.py)."""
+    return 0.0 if feoh >= 0 else (0.4 if feoh <= -1 else -0.4 * feoh)
+
+
+def _model_stem(teff: float, logg: float, feoh: float, mass: float) -> str:
+    """MARCS / interp_nlte_3.py file name without extension."""
+    geo, xit = ("p", 1) if mass == 0 else ("s", 2)
+    a = _alpha_fe(feoh)
+    return (f"{geo}{int(round(teff))}_g{logg:+3.1f}_m{mass:.1f}_t0{xit}_st_z{feoh:+4.2f}_a{a:+4.2f}"
+            f"_c+0.00_n+0.00_o{a:+4.2f}_r+0.00_s+0.00")
+
+
+def _marcs_model(teff: float, logg: float, feoh: float, mass: float) -> Path | None:
+    grid = MARCS_PPL if mass == 0 else MARCS_SPH
+    stem = _model_stem(teff, logg, feoh, mass)
+    for ext in (".mod", ".int"):                 # .int: missing MARCS models interpolated into the grid
+        if (grid / f"{stem}{ext}").exists():
+            return grid / f"{stem}{ext}"
+    return None
+
+
+def _atm_cube(teff: float, logg: float, feoh: float, mass: float) -> tuple | None:
+    """The bracket interp_nlte_3.py would use ((t1, t2), (g1, g2), (z1, z2)), checked for the model atmospheres only;
+    widened by one grid step along one axis if a corner is missing (smallest widening first). None: impossible."""
+    axes = (GRID_TEFF, GRID_LOGG, GRID_FEH)
+    cube = []
+    for x, grid in zip((teff, logg, feoh), axes):
+        i = int(np.argmin(abs(grid - x)))
+        if abs(grid[i] - x) < 1e-6:
+            cube.append((grid[i], grid[i]))
+            continue
+        j = i + 1 if grid[i] < x else i - 1
+        if not 0 <= j < len(grid):
+            return None
+        cube.append((min(grid[i], grid[j]), max(grid[i], grid[j])))
+
+    def complete(c) -> bool:
+        return all(_marcs_model(t, g, z, mass) for t in c[0] for g in c[1] for z in c[2])
+
+    if complete(cube):
+        return tuple(cube)
+    cands = []
+    for iax, grid in enumerate(axes):
+        lo, hi = cube[iax]
+        if lo == hi:
+            continue
+        ilo, ihi = int(np.argmin(abs(grid - lo))), int(np.argmin(abs(grid - hi)))
+        for nlo, nhi in ((ilo - 1, ihi), (ilo, ihi + 1)):
+            if 0 <= nlo and nhi < len(grid):
+                new = list(cube)
+                new[iax] = (grid[nlo], grid[nhi])
+                cands.append(((grid[nhi] - grid[nlo]) / (hi - lo), iax, tuple(new)))
+    for _, _, c in sorted(cands, key=lambda c: (round(c[0], 6), c[1])):
+        if complete(c):
+            return c
+    return None
+
+
+def _interpolate_atmosphere(teff: float, logg: float, feoh: float, mass: float, cube: tuple, outdir: Path) -> Path:
+    """Atmosphere only, with interpol_modeles (no DCs needed), from the eight corners of `cube` (order of
+    interp_nlte_3.py: Teff, then logg, then [Fe/H]). Writes <stem>.int and <stem>.alt to outdir."""
+    corners = [_marcs_model(t, g, z, mass) for t in cube[0] for g in cube[1] for z in cube[2]]
+    stem = _model_stem(teff, logg, feoh, mass)
+    with tempfile.TemporaryDirectory(prefix="interp_") as tmp:
+        tmp = Path(tmp)
+        names = []
+        for i, f in enumerate(corners):          # short names: the Fortran code dislikes long paths
+            (tmp / f"m{i}{f.suffix}").symlink_to(f)
+            names.append(f"m{i}{f.suffix}")
+        stdin = "".join(f"'{n}'\n" for n in names + ["out.int", "out.alt"])
+        stdin += f"{int(round(teff))}\n{logg:.2f}\n{feoh:.2f}\n.false.\n.false.\n'none'\n"
+        proc = subprocess.run([str(INTERP_LTE)], input=stdin, cwd=tmp, capture_output=True, text=True,
+                              errors="replace")
+        if proc.returncode != 0 or not (tmp / "out.int").exists():
+            raise _interp_error(f"interpol_modeles failed for Teff={teff:.0f} logg={logg:.2f} [Fe/H]={feoh:+.2f}",
+                                proc)
+        shutil.move(tmp / "out.int", outdir / f"{stem}.int")
+        if (tmp / "out.alt").exists():
+            shutil.move(tmp / "out.alt", outdir / f"{stem}.alt")
+    return outdir / f"{stem}.int"
+
+
+def _swap_dc_tau(dc_src: Path, atm_int: Path, dc_out: Path, dc_atm_int: Path) -> int:
+    """Write dc_src with its depth scale replaced by the log tau500 column of atm_int, copied as text (bsyn compares
+    10**tau of both files to 1e-5). dc_atm_int is the atmosphere written together with dc_src: both must be on the
+    same log tauRoss grid, since the DCs are kept per depth point. Returns the number of depth points."""
+    atm = atm_int.read_text().splitlines()
+    nd = int(atm[0].split()[1])
+    tau_atm = [ln.split()[0] for ln in atm[1:1 + nd]]
+    ross = np.loadtxt(atm_int, skiprows=1, max_rows=nd)[:, -1]
+    ross_dc = np.loadtxt(dc_atm_int, skiprows=1, max_rows=nd)[:, -1]
+    if ross.shape != ross_dc.shape or not np.allclose(ross, ross_dc, atol=1e-4):
+        raise RuntimeError(f"{atm_int.name} and {dc_atm_int.name} are not on the same log tauRoss grid")
+    dc = dc_src.read_text().splitlines()
+    i = 0
+    while dc[i].lstrip().startswith("#"):        # 8 header lines, then A(X), ndepth, nlevel, ndepth tau values
+        i += 1
+    if int(dc[i + 1].split()[0]) != nd:
+        raise RuntimeError(f"{dc_src.name} has {dc[i + 1].strip()} depth points, {atm_int.name} has {nd}")
+    start = i + 3
+    dc_out.write_text("\n".join(dc[:start] + [f" {t}" for t in tau_atm] + dc[start + nd:]) + "\n")
+    return nd
+
+
+def _write_interp_info(outdir: Path, info: dict) -> None:
+    (outdir / "interpolation.yaml").write_text(yaml.dump(info, sort_keys=False))
+
+
+def make_atmosphere(teff: float, logg: float, feoh: float, abund: float, mass: float,
+                    element: str, vmic: float, outdir: Path) -> AtmosphereSpec:
+    """Atmosphere + departure coefficients for (teff, logg, feoh), the DCs for A(element) = abund, in outdir.
+    Normally one call of interp_nlte_3.py; decoupled (DECOUPLE_DC, DC_PARAMS, ATM_FEH: see the settings) the atmosphere
+    and the DCs are interpolated separately and the DC file is put on the atmosphere's tau scale.
+    What was done goes to outdir/interpolation.yaml."""
+    if DECOUPLE_DC not in ("auto", True, False):
+        raise SystemExit(f"DECOUPLE_DC must be 'auto', True or False, not {DECOUPLE_DC!r}")
+    if set(DC_PARAMS) - {"teff", "logg", "feh"}:
+        raise SystemExit(f"DC_PARAMS: unknown key(s) {sorted(set(DC_PARAMS) - {'teff', 'logg', 'feh'})}")
+    outdir.mkdir(parents=True, exist_ok=True)
+    for f in (INTERP_SCRIPT, INTERP_DIR / "interpol_modeles_nlte", MARCS_SPH, MARCS_PPL, DC_GRID / element):
+        if not f.exists():
+            raise SystemExit(f"{f} not found: check the interpolator paths at the top of this script")
+
+    forced = [s for s, on in ((f"DECOUPLE_DC = True", DECOUPLE_DC is True), (f"DC_PARAMS = {DC_PARAMS}", DC_PARAMS),
+                              (f"ATM_FEH = {ATM_FEH}", ATM_FEH is not None)) if on]
+    if forced:
+        return _make_decoupled(teff, logg, feoh, abund, mass, element, vmic, outdir,
+                               reason=", ".join(forced), missing=[])
+
+    proc = _interp_nlte(teff, logg, feoh, abund, mass, element, outdir)
+    ints, dcs = _interp_outputs(outdir)
+    what = f"interpolation failed for Teff={teff:.0f} logg={logg:.2f} [Fe/H]={feoh:.2f} A({element})={abund:.2f}"
+    if proc.returncode == 0 and len(ints) == 1 and len(dcs) == 1:
+        rep = _interp_report(proc.stdout)
+        # Widened for missing DCs: interp_nlte_3.py interpolates the atmosphere over the widened bracket too (e.g.
+        # [Fe/H] -4.00..-2.50 without the -3.00 models), while MARCS has the tight one. Keep its DCs, rebuild the atmosphere.
+        tight = _atm_cube(teff, logg, feoh, mass) if rep["widened"] and DECOUPLE_DC == "auto" else None
+        if tight and _fmt_bracket(_cube_dict(tight)) != _fmt_bracket(rep["bracket"]):
+            src = outdir / "dc_source"
+            src.mkdir(exist_ok=True)
+            for f in [*ints, *dcs, *outdir.glob("*.alt")]:
+                shutil.move(f, src / f.name)
+            return _make_decoupled(teff, logg, feoh, abund, mass, element, vmic, outdir,
+                                   reason=f"interp_nlte_3.py {rep['widened']} for missing DCs, the atmosphere gets the "
+                                          f"tight MARCS bracket (DECOUPLE_DC = 'auto')",
+                                   missing=rep["missing"], dc_proc=proc)
+        _write_interp_info(outdir, dict(
+            mode="coupled", interpolator="interp_nlte_3.py",
+            teff=float(teff), logg=float(logg), feh=float(feoh), **{f"A_{element}_dc": float(abund)},
+            bracket=_fmt_bracket(rep["bracket"]), widened=rep["widened"],
+            atmosphere=ints[0].name, departure_coefficients=dcs[0].name))
+        p = parse_atm_name(ints[0].name)
+        return AtmosphereSpec(atm=ints[0], dc=dcs[0], feoh=p["feoh"], alpha_fe=p["alpha_fe"], vmic=float(vmic),
+                              teff=float(teff), logg=float(logg))
+    if DECOUPLE_DC is False or ints or dcs:
+        raise _interp_error(what, proc)
+    return _make_decoupled(teff, logg, feoh, abund, mass, element, vmic, outdir,
+                           reason="interp_nlte_3.py cannot bracket this point (DECOUPLE_DC = 'auto')",
+                           missing=_interp_report(proc.stdout)["missing"])
+
+
+def _cube_dict(cube: tuple) -> dict:
+    return dict(teff=[float(v) for v in cube[0]], logg=[float(v) for v in cube[1]], feh=[float(v) for v in cube[2]])
+
+
+def _make_decoupled(teff: float, logg: float, feoh: float, abund: float, mass: float, element: str, vmic: float,
+                    outdir: Path, reason: str, missing: list[str],
+                    dc_proc: subprocess.CompletedProcess | None = None) -> AtmosphereSpec:
+    """Atmosphere at (teff, logg, [Fe/H] from FEH / ATM_FEH) with interpol_modeles, DCs with interp_nlte_3.py at the
+    closest point the DC grid brackets (DC_PARAMS, else logg moved), DC file put on the atmosphere's tau scale.
+    dc_proc: interp_nlte_3.py already produced the DCs at the requested point (outdir/dc_source/), use them."""
+    if not INTERP_LTE.exists():
+        raise SystemExit(f"{INTERP_LTE} not found: needed for the decoupled interpolation")
+    if mass not in (0.0, 1.0):
+        raise RuntimeError(f"decoupled interpolation: MARCS mass {mass} is not supported (0.0 or 1.0)")
+    print()                                       # keep the 'Building atmosphere...' line
+    print(f"  atmosphere and {element} departure coefficients interpolated separately ({reason})")
+    if missing:
+        print(f"  interp_nlte_3.py at Teff={teff:.0f} logg={logg:.2f} [Fe/H]={feoh:+.2f}: {len(missing)} of the 8 "
+              f"corners unusable, " + ("it widened its bracket around them:" if dc_proc else
+                                       "and no one-step widening helps:"))
+        for m in missing:
+            print(f"      {m}")
+
+    # --- the atmosphere: requested Teff / logg; [Fe/H] = ATM_FEH, FEH or the nearest one with a MARCS bracket
+    if ATM_FEH is not None:
+        z_cands = [float(ATM_FEH)]
+    else:
+        z_cands = [float(feoh)] + [float(z) for z in sorted(GRID_FEH, key=lambda z: (abs(z - feoh), -z))
+                                   if 1e-6 < abs(z - feoh) <= ATM_MAX_FEH_SHIFT + 1e-9]
+    for z_atm in z_cands:
+        cube = _atm_cube(teff, logg, z_atm, mass)
+        if cube:
+            break
+    else:
+        raise RuntimeError(f"decoupled interpolation: no MARCS bracket for Teff={teff:.0f} logg={logg:.2f} at "
+                           f"[Fe/H] = {', '.join(f'{z:+.2f}' for z in z_cands)}")
+    atm_int = _interpolate_atmosphere(teff, logg, z_atm, mass, cube, outdir)
+    atm_bracket = _cube_dict(cube)
+
+    # --- the DCs: Teff and [Fe/H] of the run (or DC_PARAMS), logg moved to the closest value that works
+    t_dc, z_dc = float(DC_PARAMS.get("teff", teff)), float(DC_PARAMS.get("feh", feoh))
+    if dc_proc is not None:                       # already made at the requested point
+        g_cands = []
+        t_dc, g_dc, z_dc, proc = float(teff), float(logg), float(feoh), dc_proc
+    elif "logg" in DC_PARAMS:
+        g_cands = [float(DC_PARAMS["logg"])]
+    else:
+        g_max = LOGG_MAX_SPHERICAL if mass > 0 else float(GRID_LOGG.max())
+        g_cands = [float(logg)] + [float(g) for g in sorted(GRID_LOGG, key=lambda g: (abs(g - logg), -g))
+                                   if 1e-6 < abs(g - logg) <= DC_MAX_LOGG_SHIFT + 1e-9 and g <= g_max]
+    src = outdir / "dc_source"
+    dc_ints, dc_dcs = _interp_outputs(src)
+    tried = []
+    if dc_proc is None:
+        for g_dc in g_cands:
+            shutil.rmtree(src, ignore_errors=True)
+            proc = _interp_nlte(t_dc, g_dc, z_dc, abund, mass, element, src)
+            dc_ints, dc_dcs = _interp_outputs(src)
+            if proc.returncode == 0 and len(dc_ints) == 1 and len(dc_dcs) == 1:
+                break
+            n = len(_interp_report(proc.stdout)["missing"])
+            tried.append(f"logg {g_dc:.2f}: " + (f"{n} corner(s) unusable" if n else "interp_nlte_3.py failed"))
+        else:
+            shutil.rmtree(src, ignore_errors=True)
+            raise RuntimeError(f"decoupled interpolation: no {element} DC bracket at Teff={t_dc:.0f} "
+                               f"[Fe/H]={z_dc:+.2f} within {DC_MAX_LOGG_SHIFT} dex of logg {logg:.2f} "
+                               f"({'; '.join(tried)})")
+    if len(dc_ints) != 1 or len(dc_dcs) != 1:
+        raise RuntimeError(f"decoupled interpolation: expected one .int and one _dc.dat in {src}")
+    dc_rep = _interp_report(proc.stdout)
+
+    # --- the DC file on the atmosphere's tau scale
+    dc_out = outdir / f"{atm_int.stem}_{element}_{abund:4.2f}_dc.dat"
+    nd = _swap_dc_tau(dc_dcs[0], atm_int, dc_out, dc_ints[0])
+
+    # --- report
+    off = dict(teff=round(t_dc - float(teff), 1), logg=round(g_dc - float(logg), 3), feh=round(z_dc - z_atm, 3))
+    why_z = ("" if abs(z_atm - feoh) < 1e-6 else
+             "  (ATM_FEH)" if ATM_FEH is not None else f"  ([Fe/H] = {feoh:+.2f}: no MARCS bracket at this Teff / logg)")
+    print(f"  atmosphere  Teff={teff:.0f}  logg={logg:.2f}  [Fe/H]={z_atm:+.2f}{why_z}")
+    print(f"              interpol_modeles (no DCs), corners {_fmt_bracket(atm_bracket)}")
+    print(f"  {element + ' DCs':11s} Teff={t_dc:.0f}  logg={g_dc:.2f}  [Fe/H]={z_dc:+.2f}  A({element})={abund:.2f}"
+          + ("  (DC_PARAMS)" if DC_PARAMS else ""))
+    print(f"              interp_nlte_3.py, corners {_fmt_bracket(dc_rep['bracket'])}"
+          + (f"  ({dc_rep['widened']})" if dc_rep["widened"] else ""))
+    if tried:
+        print(f"              closer logg not possible: {'; '.join(tried)}")
+    print(f"  DC - atmosphere: dTeff = {off['teff']:+.0f} K, dlogg = {off['logg']:+.2f}, d[Fe/H] = {off['feh']:+.2f}")
+    print(f"  composition (METALLICITY, abundances, A({element}) of the DCs) at [Fe/H] = {feoh:+.2f}")
+    print(f"  DC file: {nd} log tau500 values replaced by the atmosphere's (same log tauRoss grid) -> {dc_out.name}")
+
+    _write_interp_info(outdir, dict(
+        mode="decoupled", reason=reason, unusable_corners=missing,
+        atmosphere=dict(teff=float(teff), logg=float(logg), feh=z_atm, feh_requested=float(feoh),
+                        interpolator="interpol_modeles (no DCs)", bracket=_fmt_bracket(atm_bracket),
+                        file=atm_int.name),
+        departure_coefficients=dict(teff=t_dc, logg=g_dc, feh=z_dc, **{f"A_{element}": float(abund)},
+                                    interpolator="interp_nlte_3.py", bracket=_fmt_bracket(dc_rep["bracket"]),
+                                    widened=dc_rep["widened"], closer_logg_tried=tried,
+                                    source=f"dc_source/{dc_dcs[0].name}", file=dc_out.name),
+        dc_minus_atmosphere=off,
+        composition_feh=float(feoh),
+        tau_scale=f"the {nd} log tau500 values of the DC file are the atmosphere's; DCs kept per log tauRoss point"))
+    return AtmosphereSpec(atm=atm_int, dc=dc_out, feoh=round(float(feoh), 2), alpha_fe=round(_alpha_fe(feoh), 2),
+                          vmic=float(vmic), teff=float(teff), logg=float(logg))
 
 
 # ---------------------------------------------------------------------------
@@ -238,7 +573,15 @@ def run_point(cfg: StarConfig, lines: list[dict], spectrum, teff: float, logg: f
     abund = round(SOLAR_FE + feh, 2)
     print("Building atmosphere...", end='\r', flush=True)
     atm = make_atmosphere(teff, logg, feh, abund, mass, cfg.element, vmic, outdir / "atm")
-    print("Building atmosphere...  DONE")
+    interp_file = outdir / "atm" / "interpolation.yaml"
+    interp = yaml.safe_load(interp_file.read_text()) if interp_file.exists() else None
+    decoupled = bool(interp) and interp.get("mode") == "decoupled"
+    print("Building atmosphere...  DONE" + ("  (decoupled, see above)" if decoupled else ""))
+    tag = ""                                      # plot titles: where the DCs / the atmosphere structure come from
+    if decoupled:
+        d, a = interp["departure_coefficients"], interp["atmosphere"]
+        tag = f"  [DCs: Teff={d['teff']:.0f} logg={d['logg']:.2f} [Fe/H]={d['feh']:+.2f}" + \
+              (f"; atmosphere [Fe/H]={a['feh']:+.2f}" if abs(a["feh"] - feh) > 1e-6 else "") + "]"
 
     t0 = time.time()
     rows = fit_lines(lines, atm, cfg, spectrum, outdir, settings=settings, nlte=nlte, a_guess=a_guess)
@@ -247,20 +590,19 @@ def run_point(cfg: StarConfig, lines: list[dict], spectrum, teff: float, logg: f
         r["selection"], r["flag"] = sel, flag
     write_csv(outdir / "lines.csv", rows)
     mode = "NLTE" if nlte == "T" else "LTE"
-    plot_diagnostics(rows, info, outdir / "diagnostics.png",
-                         f"{cfg.star} {mode}: Teff={teff:.0f} logg={logg:.2f} vmic={vmic:.2f} [Fe/H]={feh:+.2f}")
-    plot_diagnostics(rows, info, outdir / "diagnostics_clean.png",
-                         f"{cfg.star} {mode}: Teff={teff:.0f} logg={logg:.2f} vmic={vmic:.2f} [Fe/H]={feh:+.2f}", clean=True)    
+    title = f"{cfg.star} {mode}: Teff={teff:.0f} logg={logg:.2f} vmic={vmic:.2f} [Fe/H]={feh:+.2f}{tag}"
+    plot_diagnostics(rows, info, outdir / "diagnostics.png", title)
+    plot_diagnostics(rows, info, outdir / "diagnostics_clean.png", title, clean=True)
     plot_overview(rows, outdir, outdir / "overview.png",
                   windows={r["line_id"]: (r["fit_left"], r["fit_right"]) for r in lines},
-                  title=f"{cfg.star} {mode}: Teff={teff:.0f} logg={logg:.2f} vmic={vmic:.2f} [Fe/H]={feh:+.2f}",
-                  totals=totals_text(info), fit_settings=dataclasses.asdict(settings))
+                  title=title, totals=totals_text(info), fit_settings=dataclasses.asdict(settings))
     if not KEEP_LINE_FILES:
         shutil.rmtree(outdir / "lines", ignore_errors=True)
 
     summary = dict(
         star=cfg.star, note=note, teff=teff, logg=logg, vmic=vmic, feh_atmosphere=feh, nlte=(nlte == "T"), mass=mass,
         atmosphere=atm.atm.name, departure_coefficients=atm.dc.name, A_Fe_departure_coefficients=abund,
+        interpolation=interp,                     # coupled (interp_nlte_3.py) or decoupled: what came from where
         manual_fit_regions={r["line_id"]: [r["chi2_left"], r["chi2_right"]] for r in rows
                             if r["region_source"] == "manual"},
         c12_c13=cfg.c12_c13, solar_abundance_scale="asp2007 (Turbospectrum default)",
@@ -431,10 +773,11 @@ def tune(cfg: StarConfig, lines: list[dict], spectrum, mass: float, flags: dict[
                     bounds={q: list(v) for q, v in BOUNDS.items()},
                     jacobian_from=str(JACOBIAN_FROM) if JACOBIAN_FROM else None,
                     start=dict(teff=TEFF, logg=LOGG, vmic=VMIC, feh=FEH), nlte=NLTE, mass=mass, vmac=VMAC,
-                    note=RUN_NOTE)
+                    decouple_dc=DECOUPLE_DC, dc_params=dict(DC_PARAMS), atm_feh=ATM_FEH, note=RUN_NOTE)
+    warned_auto = False
 
     def evaluate(p: dict, kind: str, guess: dict[str, float]) -> tuple[list[dict], dict]:
-        nonlocal use_all
+        nonlocal use_all, warned_auto
         k = len(log)
         outdir = new_run_dir(cfg, flags, p["teff"], p["logg"], p["vmic"], p["feh"], NLTE, suffix=f"_tune{k:02d}")
         print(f"\n=== tuning run {k} ({kind}): Teff={p['teff']:.0f} logg={p['logg']:.2f} vmic={p['vmic']:.2f} "
@@ -442,13 +785,27 @@ def tune(cfg: StarConfig, lines: list[dict], spectrum, mass: float, flags: dict[
         note = f"{RUN_NOTE} auto-tune {tdir.name}, run {k} ({kind})".strip()
         rows, info = run_point(cfg, lines, spectrum, p["teff"], p["logg"], p["vmic"], p["feh"], NLTE, mass, outdir,
                                FIT_SETTINGS, flags, note=note, a_guess=guess)
+        interp_file = outdir / "atm" / "interpolation.yaml"
+        interp = (yaml.safe_load(interp_file.read_text()) if interp_file.exists() else None) or {}
+        if interp.get("mode") == "decoupled":
+            dcp, atp = interp["departure_coefficients"], interp["atmosphere"]
+            interp_s = (f"decoupled: DCs Teff {dcp['teff']:.0f} logg {dcp['logg']:.2f} [Fe/H] {dcp['feh']:+.2f}, "
+                        f"atmosphere [Fe/H] {atp['feh']:+.2f}")
+            if DECOUPLE_DC == "auto" and not warned_auto:
+                warned_auto = True
+                print("  note: decoupled interpolation from this step on where the DC grid needs it (the `interpolation` "
+                      "column of tune_log.csv says which steps). If the conditions jump between coupled and decoupled "
+                      "steps, DECOUPLE_DC = True (plus a fixed ATM_FEH if the atmosphere [Fe/H] is moved) builds every "
+                      "step the same way")
+        else:
+            interp_s = "coupled"
         if VMIC_SLOPE == "switch" and not use_all and not kind.startswith("fd") and np.isfinite(info["dA"]) \
                 and abs(info["dA"]) < max(SWITCH_DA, info["dA_err"]):
             use_all = True
             print(f"  |Fe II - Fe I| = {abs(info['dA']):.3f} < {max(SWITCH_DA, info['dA_err']):.3f}: "
                   f"vmic follows the Fe I + Fe II REW slope from now on")
         conds = _conditions(info, p, free, use_all)
-        rec = dict(run=k, kind=kind, **{q: p[q] for q in PARAMS},
+        rec = dict(run=k, kind=kind, **{q: p[q] for q in PARAMS}, interpolation=interp_s,
                    **{f"{d}": _plain(info[d]) for d in DIAG},
                    e1=_plain(info["e1"]), e2=_plain(info["e2"]), dA_err=_plain(info["dA_err"]),
                    slope_ep_err=_plain(info["slope_ep_err"]), slope_rew_err=_plain(info["slope_rew_err"]),

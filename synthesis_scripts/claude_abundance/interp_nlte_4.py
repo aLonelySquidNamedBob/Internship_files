@@ -134,8 +134,8 @@ def read_master(fn):
     with open(fn) as fd:
         next(fd)
         for irec, line in enumerate(fd, start=1):
-            if line.startswith("'"):
-                _, model, rest = line.split("'", 2)
+            if line.lstrip().startswith("'"):          # the H master file indents its lines by one space
+                _, model, rest = line.lstrip().split("'", 2)
                 fields = rest.split()
                 ids.setdefault(model, []).append((float(fields[-2]), int(fields[-1]), irec, fields[:-2]))
     return ids

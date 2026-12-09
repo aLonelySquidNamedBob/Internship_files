@@ -55,6 +55,11 @@ All scripts: edit the **Settings block at the top** (`SELECTED_STAR`, parameters
   `AUTO_TUNE = True` iterates Teff, logg, vmic and [Fe/H] (Newton on slope EP, slope REW (`VMIC_SLOPE`: Fe I, Fe I+II,
   or switch to Fe I+II once |dA| is small), dA, [Fe/H] = A(Fe I) - 7.45; Jacobian from finite-difference runs, then
   Broyden); each step is a normal `fe_abundance` run (`_tune<NN>`), the log goes to `runs/<star>/fe_tuning/`.
+  Decoupled interpolation (`DECOUPLE_DC`, `DC_PARAMS`, `ATM_FEH`): where the Fe DC grid has a hole (e.g. 4500 K,
+  logg 0.5/1.0, [Fe/H] -3.0: HD115444 below logg 1.0) or forces `interp_nlte_3.py` to widen its bracket, the atmosphere
+  is interpolated alone (`interpolator/interpol_modeles`, tight MARCS bracket, [Fe/H] moved only if MARCS cannot
+  bracket it) and the DCs at the closest logg the DC grid brackets; the DC file gets the atmosphere's tau500 column.
+  Composition stays at FEH. Printed, and saved in `atm/interpolation.yaml` and `interpolation:` in `summary.yaml`.
 - **`find_element_abundance.py`** + **`element_line_fit.py`**: the same line-by-line fit for any other element: that
   element in NLTE, everything else (Fe included) in LTE, because `LineSynth` lists only the fitted element in
   `nlte_infofile.dat`. The fit itself is imported from `fe_line_fit.py` (keep the fitting there, so every element gets it);
@@ -62,7 +67,8 @@ All scripts: edit the **Settings block at the top** (`SELECTED_STAR`, parameters
   solar scale, a read-only report of NLTE levels and fixed isotope fractions (`ba_mix`, `eu_mix`). `MAKE_DIAGNOSTICS` is off by default.
 - **`interp_nlte_4.py`** (tracked here, unlike `_3` in `data/`): `interp_nlte_3.py` for any element with a grid. For grids
   with several abundances per model it chooses the closest record per corner itself and gives the Fortran a master file
-  with only those. Fe still goes through the old path, with identical output.
+  with only those. Fe still goes through the old path, with identical output. H (one abundance, 12.00) also takes the old
+  path: the Fortran's "[Fe/H] + 7.50" substitution only applies below A(X) = 11.99999.
 - **`synthesize_region.py`**: synthesis of a free range (e.g. CH G band, C2 Swan, CN) over the observed spectrum:
   chosen A(X) or [X/Fe], 12C/13C, molecule groups, other abundances; stellar parameters and broadening from stars.yaml.
   Draws an A -/+ offset band, the model without the element, extra ratios/abundances, residuals, and prints chi^2_red /
@@ -74,7 +80,9 @@ All scripts: edit the **Settings block at the top** (`SELECTED_STAR`, parameters
   `--element Ba` picks the newest run of that element.
 - **`balmer_wings.py`**, **`balmer_wings_hlines_only.py`**: synthesise H-alpha / H-beta (full line lists vs H lines
   only) for the newest `fe_abundance` run, Teff +/- 100 K and a CUSTOM literature parameter set; Teff check from Balmer
-  wings. They import `find_stellar_parameters` through `SourceFileLoader`.
+  wings. They import `find_stellar_parameters` through `SourceFileLoader`. H is NLTE (`H_NLTE`; grid `dc/H`, `atom.h20`,
+  A(H) = 12 only): H DCs per model via `interp_nlte_4.py`, put on the model's tau500 scale with `_swap_dc_tau`; Fe and
+  everything else LTE. Other NLTE elements than the fitted one: `LineSynth(..., nlte_species=[NLTESpecies, ...])`.
 - **`../molecular_list_test.py`**: one synthesis without molecules plus one per molecular group; recommends groups
   whose added absorption exceeds `IMPACT_THRESHOLD` for `molecular_line_lists` in stars.yaml.
 
@@ -94,7 +102,9 @@ that: put the converged `teff`, `logg`, `feoh`, `vmic`, `vmac` and `vmac_profile
   extra broadening is `gauss` (FWHM) or `radtan` (zeta_RT = 1.433 x number, so vmac 5.5 means ~7.9 km/s).
 - Turbospectrum quirks: babsma needs ~1 A wavelength margin beyond bsyn's range; `DATA/nlte_infofile.dat` must
   start with a lone `#` line; Fortran dislikes long paths, so scratch dirs live in the system temp dir;
-  `SPHERICAL_RT = False` even with spherical MARCS (deliberate, matches the old scripts).
+  `SPHERICAL_RT = False` even with spherical MARCS (deliberate, matches the old scripts); bsyn stops ("tau scales
+  differ") unless the DC file's log tau500 column equals the model's to 1e-5 (DCs are per depth point = per log tauRoss).
+  `interpol_modeles_nlte` segfaults (or reads a random record) when a DC corner is missing.
 - `-20` as an abundance removes that element's lines (used to isolate Fe lines in the abundance scans).
 - Do not invent NLTE levels (`assign_nlte_levels=False`); lines without levels are handled by the line list.
 - A line is NLTE only if the line list gives both its model-atom levels; "0 0" lines stay LTE in an NLTE run. Coverage in the
