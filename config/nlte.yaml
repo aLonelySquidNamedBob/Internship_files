@@ -1,19 +1,24 @@
 element:
-  Fe:
-    atomic_number: 26
-    model_atom: "atom.fe607a"
-    model_atom_path: "/home/student/NICO/data/original/NLTE/dc/Fe"
-    global_departure_coefficients: "/home/student/NICO/data/original/NLTE/dc/Fe/NLTEgrid4TS_Fe_MARCS_May-07-2021.bin"
-
-
-  Ba:
-    atomic_number: 56
-    model_atom: "atom.ba111"
-    model_atom_path: "/home/student/NICO/data/original/NLTE/MODEL_ATOM/Ba/"
-    global_departure_coefficients: null
+  H:
+    atomic_number: 1
+    model_atom: "atom.h20"
+    model_atom_path: "/home/student/NICO/data/original/NLTE/MODEL_ATOM/H/"
+    global_departure_coefficients: "/home/student/NICO/data/original/NLTE/dc/H/NLTEgrid_H_MARCS_May-10-2021.bin"
 
   O:
     atomic_number: 8
     model_atom: "atom.o41f"
     model_atom_path: "/home/student/NICO/data/original/NLTE/MODEL_ATOM/O/"
     global_departure_coefficients: "/home/student/NICO/data/original/NLTE/dc/O/NLTEgrid4TS_O_MARCS_May-21-2021.bin"
+
+  Fe:
+    atomic_number: 26
+    model_atom: "atom.fe607a"
+    model_atom_path: "/home/student/NICO/data/original/NLTE/dc/Fe"
+    global_departure_coefficients: "/home/student/NICO/data/original/NLTE/dc/Fe/NLTEgrid4TS_Fe_MARCS_May-07-2021.bin"
+
+  Ba:
+    atomic_number: 56
+    model_atom: "atom.ba111"
+    model_atom_path: "/home/student/NICO/data/original/NLTE/MODEL_ATOM/Ba/"
+    global_departure_coefficients: null
