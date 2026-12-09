@@ -53,9 +53,9 @@ HD196944:
     NLTE_element: "Fe"
     NLTE_abundance: 5.50
     
-    teff: 5213
-    logg: 1.86
-    feoh: -2.29
+    teff: 5201
+    logg: 1.75
+    feoh: -2.25
     vmic: 1.23
     vmac: 8.00
     vmac_profile: gauss
@@ -90,11 +90,12 @@ HD2454:
     NLTE_element: "Fe"
     NLTE_abundance: 7.24
     
-    teff: null
-    logg: null
-    feoh: null
-    vmic: null
-    vmac: null
+    teff: 6330
+    logg: 3.73
+    feoh: -0.43
+    vmic: 1.78
+    vmac: 12.30
+    vmac_profile: gauss
 
     molecular_line_lists: 
       - "CH"
@@ -144,8 +145,9 @@ TIC396792499:
       # - data/normalized_spectra/TIC396792499_coadd_normalised_resampled.csv
       # - data/normalized_spectra/TIC396792499_coadd_normalised.ssv
       # - data/normalized_spectra/TIC396792499_coadd_norm_resampled.csv # new lightweight spectrum
-      - data/normalized_spectra/TIC396792499_coadd_norm.csv # new heavy spectrum
-    
+      # - data/normalized_spectra/TIC396792499_coadd_norm.csv # new heavy spectrum
+      - data/normalized_spectra/TIC396792499_UVES_coadd_norm.csv # Claude spectrum
+
   synthesis:
     model_atmosphere: "data/interpolated/TIC396792499/derived/s4670_g+1.2_m1.0_t02_st_z-2.21_a+0.40_c+0.00_n+0.00_o+0.40_r+0.00_s+0.00.int"
     departure_coefficients: "data/interpolated/TIC396792499/derived/s4670_g+1.2_m1.0_t02_st_z-2.21_a+0.40_c+0.00_n+0.00_o+0.40_r+0.00_s+0.00_Fe_5.25_dc.dat"
@@ -154,11 +156,12 @@ TIC396792499:
     NLTE_element: "Fe"
     NLTE_abundance: 5.40
 
-    teff: null
-    logg: null
-    feoh: null
-    vmic: null
-    vmac: null
+    teff: 4681
+    logg: 1.17
+    feoh: -2.21
+    vmic: 1.35
+    vmac: 6.50
+    vmac_profile: gauss
 
     molecular_line_lists:
       - "CC"
