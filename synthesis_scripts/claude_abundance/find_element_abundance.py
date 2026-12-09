@@ -64,18 +64,18 @@ ELEMENT = "Ba"
 # value here overrides it for this run. A value that is in neither place stops the run.
 TEFF = None                          # K
 LOGG = None                          # dex (cgs)
-VMIC = None                          # km/s
+VMIC = 1.7                          # km/s
 FEH = None                           # [Fe/H] of the atmosphere, and of the Fe lines (LTE): A(Fe) = 7.45 + FEH
 VMAC = None                          # km/s, the extra broadening: faltbon's argument for VMAC_PROFILE (gauss: the FWHM;
                                      # radtan: zeta_RT / 1.433). Not needed when fit_broadening=True
 VMAC_PROFILE = None                  # "gauss" or "radtan" (needed even when the broadening is fitted)
-NLTE = "T"                          # "T" = the element in NLTE (everything else stays LTE), "F" = all LTE
+NLTE = "F"                          # "T" = the element in NLTE (everything else stays LTE), "F" = all LTE
 
 MASS = None                         # MARCS mass: None -> from `model_atmosphere` in stars.yaml (1.0 = spherical,
                                      # 0.0 = plane-parallel)
 DC_ABUNDANCE = None                  # A(X) of the departure coefficients, of babsma and of the first guess; None -> the
                                      # reference file (with REFERENCE_SCALING) or ABUNDANCE_OVERRIDES, else scaled solar
-MAKE_DIAGNOSTICS = False             # True: also write diagnostics.png (A(X) against EP, REW and wavelength)
+MAKE_DIAGNOSTICS = True             # True: also write diagnostics.png (A(X) against EP, REW and wavelength)
 ISOTOPE_FRACTIONS = {                # fixed isotopic mixtures for bsyn (empty: Turbospectrum's, from makeabund.f), e.g.
     # "Ba": ba_mix(f_odd=0.46),      # f_odd = N(135Ba + 137Ba) / N(Ba), keeping the ratios within the odd and even isotopes
     # "Eu": eu_mix(f151=0.50),       # f151 = N(151Eu) / N(Eu)
@@ -114,10 +114,10 @@ FIT_SETTINGS = FitSettings(          # all options and their meaning: class FitS
 USE_REFERENCE_ABUNDANCES = True      # config/reference_abundance.yaml for SELECTED_STAR (null entries are not used)
 REFERENCE_SCALING = "absolute"       # "absolute", "fe" or "xfe", see find_stellar_parameters
 ABUNDANCE_OVERRIDES = {              # element: A(X), or None = back to scaled solar. Beats the reference file.
-    "C": 7.14,
-    "O": 6.98,
-    "N": 7.11,
-    "Sr": 1.81,
+    # "C": 7.14,
+    # "O": 6.98,
+    # "N": 7.11,
+    # "Sr": 1.81,
     # "Fe": 0.00
 }
 USE_ISOTOPE_RATIOS = True            # 12C/13C from the reference file (bsyn ISOTOPES)
@@ -177,7 +177,7 @@ def run_point(cfg: StarConfig, lines: list[dict], spectrum, teff: float, logg: f
         plot_element_diagnostics(rows, info, outdir / "diagnostics.png", head)
     plot_overview(rows, outdir, outdir / "overview.png",
                   windows={r["line_id"]: (r["fit_left"], r["fit_right"]) for r in lines}, title=head,
-                  totals=element_totals_text(info), fit_settings=dataclasses.asdict(settings), width=7, ncols=3)
+                  totals=element_totals_text(info), fit_settings=dataclasses.asdict(settings), width=4, ncols=5)
     if not KEEP_LINE_FILES:
         shutil.rmtree(outdir / "lines", ignore_errors=True)
 
