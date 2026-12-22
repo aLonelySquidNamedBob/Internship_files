@@ -14,7 +14,9 @@ depends on the element:
   * start_abundance: A(X) for the departure coefficients, babsma and the first guess
     (DC_ABUNDANCE, else the reference file, else scaled solar),
   * make_atmosphere: atmosphere + departure coefficients through interp_nlte_4.py, reporting the abundance actually used
-    at each of the eight corners of the grid (the interpolator does not interpolate in abundance),
+    at each of the eight corners of the grid (the interpolator does not interpolate in abundance). It runs the
+    make_atmosphere of find_stellar_parameters, so a hole in the DC grid gets the same decoupled interpolation
+    (DECOUPLE_DC, DC_PARAMS, ATM_FEH: set in find_stellar_parameters, they apply here too),
   * nlte_level_report: which selected lines have model-atom levels in the line list. A line without them is computed in
     LTE even in an NLTE run (Mg I, Cr I, Mn II, Co II ... are poorly covered). Read-only, no level is ever invented,
   * analyze_element: per-ion means, [X/H], [X/Fe],
@@ -28,11 +30,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
 import re
-import subprocess
-import sys
-import tempfile
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 
 import numpy as np
@@ -169,7 +169,8 @@ def make_atmosphere(teff: float, logg: float, feoh: float, element: str, abund: 
     abundance used at each corner, and which corners have nothing within 0.1 dex of A(X)). The atmosphere depends on
     Teff, logg and [Fe/H] only, never on A(X). An LTE run only needs the atmosphere, so it always goes through the Fe grid
     (the Fe departure coefficients are not used): it does not depend on what the grid of the element covers, and it gets the
-    same atmosphere as the Fe analysis."""
+    same atmosphere as the Fe analysis. Where the DC grid cannot bracket the point (or widens its bracket), the atmosphere
+    and the DCs are interpolated separately, as in find_stellar_parameters; what was done goes to outdir/interpolation.yaml."""
     if mass > 0 and logg > LOGG_MAX_SPHERICAL:
         raise SystemExit(f"logg = {logg} is beyond the spherical MARCS grid (max {LOGG_MAX_SPHERICAL}); "
                          f"use MASS = 0.0 for plane-parallel models")
@@ -180,27 +181,40 @@ def make_atmosphere(teff: float, logg: float, feoh: float, element: str, abund: 
     for f in (INTERP_SCRIPT, INTERP_DIR / "interpol_modeles_nlte", MARCS_SPH, MARCS_PPL, DC_GRID / grid_element):
         if not f.exists():
             raise SystemExit(f"{f} not found: check the paths at the top of element_line_fit.py")
-    env = dict(os.environ, INTERP_OPATH=str(outdir), INTERP_PLOT="0", INTERP_INTERACTIVE="0", MPLBACKEND="Agg")
-    env["PATH"] = os.pathsep.join([str(INTERP_DIR), str(TS_DIR / "interpolator"), env.get("PATH", "")])
-    cmd = [sys.executable, str(INTERP_SCRIPT), f"{mass:.1f}", str(int(round(teff))), f"{logg:.2f}", f"{feoh:.2f}",
-           grid_element, f"{abund:.2f}"]
-    with tempfile.TemporaryDirectory(prefix="interp_") as tmp:
-        tmp = Path(tmp)
-        (tmp / "st").mkdir()
-        (tmp / "st" / "s").symlink_to(MARCS_SPH)
-        (tmp / "st" / "p").symlink_to(MARCS_PPL)
-        (tmp / "dc").symlink_to(DC_GRID)
-        proc = subprocess.run(cmd, cwd=tmp, env=env, capture_output=True, text=True)
-    ints, dcs = sorted(outdir.glob("*.int")), sorted(outdir.glob("*_dc.dat"))
-    info = next((json.loads(ln[len("DC_INFO "):]) for ln in proc.stdout.splitlines() if ln.startswith("DC_INFO ")), None)
-    if proc.returncode != 0 or len(ints) != 1 or len(dcs) != 1 or info is None:
-        raise RuntimeError(
-            f"interpolation failed for Teff={teff:.0f} logg={logg:.2f} [Fe/H]={feoh:.2f} A({grid_element})={abund:.2f}\n"
-            f"command: {' '.join(cmd)}\n--- stdout (tail) ---\n{proc.stdout[-1500:]}\n--- stderr (tail) ---\n{proc.stderr[-1500:]}")
-    p = parse_atm_name(ints[0].name)
-    atm = AtmosphereSpec(atm=ints[0], dc=dcs[0], feoh=p["feoh"], alpha_fe=p["alpha_fe"], vmic=float(vmic),
-                         teff=float(teff), logg=float(logg))
-    return atm, info
+    fsp = _find_stellar_parameters()
+    fsp.last_dc_info = None
+    atm = fsp.make_atmosphere(teff, logg, feoh, abund, mass, grid_element, vmic, outdir)
+    if fsp.last_dc_info is None:
+        raise RuntimeError(f"interp_nlte_4.py printed no DC_INFO line for Teff={teff:.0f} logg={logg:.2f} "
+                           f"[Fe/H]={feoh:.2f} A({grid_element})={abund:.2f}")
+    return atm, fsp.last_dc_info
+
+
+_FSP = None
+
+
+def _find_stellar_parameters():
+    """find_stellar_parameters as a module, for its make_atmosphere (coupled, or decoupled where the DC grid has a hole),
+    with interp_nlte_4.py instead of interp_nlte_3.py (same output for Fe). Every interpolator call stores its DC_INFO
+    line in fsp.last_dc_info; the last call is always the one whose DCs are used."""
+    global _FSP
+    if _FSP is None:
+        path = Path(__file__).resolve().with_name("find_stellar_parameters")
+        loader = SourceFileLoader("find_stellar_parameters", str(path))
+        fsp = module_from_spec(spec_from_loader("find_stellar_parameters", loader))
+        loader.exec_module(fsp)
+        fsp.INTERP_SCRIPT = INTERP_SCRIPT
+        call = fsp._interp_nlte
+
+        def interp(*args, **kwargs):
+            proc = call(*args, **kwargs)
+            fsp.last_dc_info = next((json.loads(ln[len("DC_INFO "):]) for ln in proc.stdout.splitlines()
+                                     if ln.startswith("DC_INFO ")), None)
+            return proc
+
+        fsp._interp_nlte = interp
+        _FSP = fsp
+    return _FSP
 
 
 def describe_dc(info: dict, element: str) -> list[str]:

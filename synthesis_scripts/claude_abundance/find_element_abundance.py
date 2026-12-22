@@ -57,14 +57,14 @@ from element_line_fit import (analyze_element, ba_mix, describe_dc, element_tota
 # Settings
 # ---------------------------------------------------------------------------
 
-SELECTED_STAR = "HD196944"
+SELECTED_STAR = "HD2454"
 ELEMENT = "Ba"
 
 # None = the value under `synthesis:` for the star in config/stars.yaml (teff, logg, vmic, feoh, vmac, vmac_profile); a
 # value here overrides it for this run. A value that is in neither place stops the run.
 TEFF = None                          # K
 LOGG = None                          # dex (cgs)
-VMIC = 1.7                          # km/s
+VMIC = 2.30                          # km/s
 FEH = None                           # [Fe/H] of the atmosphere, and of the Fe lines (LTE): A(Fe) = 7.45 + FEH
 VMAC = None                          # km/s, the extra broadening: faltbon's argument for VMAC_PROFILE (gauss: the FWHM;
                                      # radtan: zeta_RT / 1.433). Not needed when fit_broadening=True
@@ -177,7 +177,7 @@ def run_point(cfg: StarConfig, lines: list[dict], spectrum, teff: float, logg: f
         plot_element_diagnostics(rows, info, outdir / "diagnostics.png", head)
     plot_overview(rows, outdir, outdir / "overview.png",
                   windows={r["line_id"]: (r["fit_left"], r["fit_right"]) for r in lines}, title=head,
-                  totals=element_totals_text(info), fit_settings=dataclasses.asdict(settings), width=4, ncols=5)
+                  totals=element_totals_text(info), fit_settings=dataclasses.asdict(settings), width=7, ncols=5)
     if not KEEP_LINE_FILES:
         shutil.rmtree(outdir / "lines", ignore_errors=True)
 
@@ -311,7 +311,8 @@ def main() -> None:
     outdir.mkdir(parents=True, exist_ok=True)
     (outdir / "config.yaml").write_text(yaml.dump(cfg.raw))
     here = Path(__file__)
-    for f in (here, here.with_name("element_line_fit.py"), here.with_name("fe_line_fit.py"), here.with_name("interp_nlte_4.py")):
+    for f in (here, here.with_name("element_line_fit.py"), here.with_name("fe_line_fit.py"), here.with_name("interp_nlte_4.py"),
+              here.with_name("find_stellar_parameters")):
         shutil.copy2(f, outdir / f.name)
     save_line_flags(outdir / flags_file.name, flags)
 
