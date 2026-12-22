@@ -72,8 +72,14 @@ All scripts: edit the **Settings block at the top** (`SELECTED_STAR`, parameters
 - **`synthesize_region.py`**: synthesis of a free range (e.g. CH G band, C2 Swan, CN) over the observed spectrum:
   chosen A(X) or [X/Fe], 12C/13C, molecule groups, other abundances; stellar parameters and broadening from stars.yaml.
   Draws an A -/+ offset band, the model without the element, extra ratios/abundances, residuals, and prints chi^2_red /
-  rms per model. `MODE = "fit"` fits the range (INCLUDE/EXCLUDE mask) with `LineFitter`; `FIT` picks what is free
-  (abundance, c12_c13 via a ratio grid, rv, broadening, continuum). Writes `runs/<star>/synthesis/<time>_<El>_<lo>-<hi>[_fit]/`.
+  rms per model. `MODE = "fit"` fits the range (include/exclude mask) with `LineFitter`; `FIT` picks what is free
+  (abundance, c12_c13 via a ratio grid, f_odd, rv, broadening, continuum). The features are the `REGIONS` dict (name ->
+  element, range, include, exclude); `REGION` picks one, so element and range always change together (`CUSTOM_RANGE` for
+  e.g. a wide view, `LABEL` for a folder suffix). Writes `runs/<star>/synthesis/<El>/<REGION>/<time>_<lo>-<hi>[_fit][_LABEL]/`
+  and rewrites `runs/<star>/synthesis/<El>/INDEX.csv` (one row per run: range, mode, free, A, f_odd, 12C/13C, chi^2_red, ...).
+- **`organise_synthesis.py`**: sorted the old flat `synthesis/<time>_<El>_<lo>-<hi>...` runs into `<El>/<feature>/` by
+  matching their range to `REGIONS` (no match: `<El>/misc/`), deletes runs without `summary.yaml`, rebuilds `INDEX.csv`.
+  `APPLY = False` is a dry run; moves are logged in `synthesis/moves.log`. Add a feature to `REGIONS` before re-sorting.
 - **`make_dc_subset.py`**: cuts a small grid out of a zipped one by streaming it, without unzipping. Edit `POINTS`/`MARGIN` to cover new parameters.
 - **`review_fits.py`**: matplotlib GUI to keep/flag/reject each line of a run (writes `review.yaml` and the star's
   `<el>_line_flags.yaml`) and to set per-line chi^2 limits in the line CSV. `--overview` and `--region` are headless modes;

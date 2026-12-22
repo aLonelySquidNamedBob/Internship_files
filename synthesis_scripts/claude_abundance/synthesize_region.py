@@ -3,7 +3,8 @@
 Synthesis of a free wavelength range with chosen inputs, drawn over the observed spectrum, and optionally a chi^2 fit of
 it (MODE = "fit"). Meant for molecular bands (CH G band, C2 Swan, CN) and A(C), 12C/13C, but works for any element and range.
 
-Run it as a plain script: edit the settings below, then `python synthesize_region.py`.
+Run it as a plain script: pick REGION (or add one to REGIONS) and edit the other settings below, then
+`python synthesize_region.py`.
 
 The stellar parameters and broadening come from `synthesis:` of the star in config/stars.yaml (teff, logg, feoh, vmic,
 vmac, vmac_profile), as in find_element_abundance.py; a setting here overrides them. The other elements come from
@@ -49,7 +50,9 @@ profiles are directly comparable; one extra bsyn run each), dashed, coloured alo
 in the models table and summary.yaml (the legend also gives chi^2_red of each grid point's own fit, as in chi2_*.csv). babsma stays at the starting A(ELEMENT):
 when the fit ends more than BABSMA_WARN dex away the script says so; rerun with A_X = the result.
 
-Output: runs/<star>/synthesis/<time>_<ELEMENT>_<lo>-<hi>[_fit]/
+Output: runs/<star>/synthesis/<ELEMENT>/<REGION>/<time>_<lo>-<hi>[_fit][_<LABEL>]/   (REGION: a key of REGIONS, which sets
+ELEMENT, the range and the chi^2 pixels together; runs/<star>/synthesis/<ELEMENT>/INDEX.csv lists every run of the element,
+rewritten after each run and by organise_synthesis.py)
     region.png      observed, models, band, residuals (the range split into rows of PANEL_WIDTH)
     synth.csv       observed and every model on the observed pixels (after RV shift, broadening, CONT_SCALE)
     summary.yaml    inputs, abundances given to Turbospectrum, chi^2_red / rms per model, fit results
@@ -84,27 +87,37 @@ from element_line_fit import (SOLAR_TS, ba_mix, default_isotope_fractions, eu_mi
 # Settings
 # ---------------------------------------------------------------------------
 
-SELECTED_STAR = "HD2454"
-# RANGE = (4228.0, 4238.0) # CH     # synthesised and plotted range [A], rest frame of the star
-# RANGE = (4295.0, 4330.0) # CH     # synthesised and plotted range [A], rest frame of the star
-# RANGE = (4200.0, 4330.0) # CH     # synthesised and plotted range [A], rest frame of the star
-# RANGE = (4212.0, 4217.0) # CN     # synthesised and plotted range [A], rest frame of the star
-# RANGE = (4212.0, 4223.0) # CN     # synthesised and plotted range [A], rest frame of the star
-# RANGE = (4330.0, 4500) # CH     # synthesised and plotted range [A], rest frame of the star
-# RANGE = (5155.0, 5164.0) # CC     # synthesised and plotted range [A], rest frame of the star
-# RANGE = (5626.0, 5634.0) # CC     # synthesised and plotted range [A], rest frame of the star
-# RANGE = (5167-2, 5167+2) # Mg I     # synthesised and plotted range [A], rest frame of the star
-# RANGE = (6162-2, 6162+2) # Mg I     # synthesised and plotted range [A], rest frame of the star
-# RANGE = (4934-1.2, 4934+1.5) # Ba resonance     # synthesised and plotted range [A], rest frame of the star
-# RANGE = (4934-20, 4934+20) # Ba resonance     # synthesised and plotted range [A], rest frame of the star
-RANGE = (4554-1.2, 4554+1.5) # Ba resonance     # synthesised and plotted range [A], rest frame of the star
-# RANGE = (4554-20, 4554+20) # Ba resonance     # synthesised and plotted range [A], rest frame of the star
+SELECTED_STAR = "HD196944"
 
-ELEMENT = "Ba"                 # the element set by A_X / X_FE (and removed in the "without" model)
+# The features: name -> element (set by A_X / X_FE, removed in the "without" model), range (synthesised and plotted, [A],
+# rest frame of the star) and optionally include / exclude: [(lo, hi), ...] of chi^2 pixels (include None: all of the range;
+# exclude: left out of chi^2 / rms and of the fit, shaded; the plot always shows the whole range). The name is the output
+# folder, runs/<star>/synthesis/<element>/<name>/, and organise_synthesis.py sorts old runs by these ranges: a new feature
+# goes here, and renaming one leaves its old runs where they are.
+REGIONS = {
+    "CH_4233": dict(element="C", range=(4228.0, 4238.0)),
+    "CH_4300": dict(element="C", range=(4295.0, 4330.0)),             # G band
+    "CC_5160": dict(element="C", range=(5155.0, 5164.0)),             # C2 Swan
+    "CC_5630": dict(element="C", range=(5626.0, 5634.0)),             # C2 Swan
+    "CN_4215": dict(element="N", range=(4212.0, 4223.0)),             # CN violet band head
+    "Sr_4215": dict(element="Sr", range=(4214.0, 4217.0)),            # Sr II 4215.5, in the CN band
+    "Mg_5167": dict(element="Mg", range=(5165.0, 5169.0)),
+    "Mg_6162": dict(element="Mg", range=(6160.0, 6164.0)),
+    "Ba_4554": dict(element="Ba", range=(4554 - 1.2, 4554 + 1.5),    # Ba II resonance
+                    include=None, exclude=[]),
+                    # include=[(4553.6, 4554.3)]),
+    "Ba_4934": dict(element="Ba", range=(4934 - 1.2, 4934 + 1.5),    # Ba II resonance
+                    include=None, exclude=[]),
+                    # include=[(4933.7, 4934.4)], exclude=[(4934.70, 4934.98), (4935.30, 4935.50)]),
+}
+REGION = "Ba_4554"            # the feature of this run (a key of REGIONS)
+CUSTOM_RANGE = None           # None: the range of REGION; (lo, hi): another range around the same feature, e.g.
+                              # (4554 - 20, 4554 + 20) for an overview. The run still goes to REGION's folder
+LABEL = ""                    # appended to the run folder name, e.g. "old_ll" (instead of renaming the folder)
 
 # A(ELEMENT): A_X (absolute, log eps with H = 12), else X_FE ([X/Fe] on Turbospectrum's solar scale with FEH as [Fe/H]),
 # else the reference file / ABUNDANCE_OVERRIDES, else scaled solar.
-A_X = 2.243
+A_X = 1.33
 X_FE = None
 C12_C13 = None                # None: the reference file (isotope_ratios: C12_C13), else Turbospectrum's solar mix (~89)
 ISOTOPE_FRACTIONS = {         # fixed isotopic mixtures for bsyn, as in find_element_abundance.py (empty: Turbospectrum's)
@@ -118,7 +131,7 @@ ABUNDANCE_OVERRIDES = {       # other elements, A(X); beats the reference file. 
     # "O": 8.51,
     # "N": 6.49,
     # "Fe": 0,
-    "Nd": 0.10,
+    # "Nd": 0.10,
     # "La": -1.7
 }
 USE_REFERENCE_ABUNDANCES = True    # config/reference_abundance.yaml for SELECTED_STAR
@@ -127,30 +140,24 @@ REFERENCE_SCALING = "absolute"     # "absolute", "fe" or "xfe", see find_stellar
 # None = stars.yaml (`synthesis:` teff, logg, vmic, feoh, vmac, vmac_profile); a value here overrides it.
 TEFF = None
 LOGG = None
-VMIC = 1.4
+VMIC = None
 FEH =  None
 VMAC = None                   # extra broadening, faltbon's argument in km/s (gauss: FWHM; radtan: zeta_RT / 1.433)
 # VMAC = 4.2                   # extra broadening, faltbon's argument in km/s (gauss: FWHM; radtan: zeta_RT / 1.433)
 VMAC_PROFILE = None           # "gauss" or "radtan"
 MASS = None                   # None: from `model_atmosphere` in stars.yaml (1.0 spherical, 0.0 plane-parallel)
-NLTE = "F"                    # "T": ELEMENT in NLTE (needs its grid in data/original/NLTE/dc/), the rest LTE
+NLTE = "T"                    # "T": ELEMENT in NLTE (needs its grid in data/original/NLTE/dc/), the rest LTE
 
-RV_SHIFT = 0.81                # km/s, on top of `rv` in stars.yaml (the Fe fits give the residual shift: dv_kms)
-CONT_SCALE = 1.001              # every model is multiplied by this (a continuum placement check; 1 = trust the normalisation)
+RV_SHIFT = 0.87                # km/s, on top of `rv` in stars.yaml (the Fe fits give the residual shift: dv_kms)
+CONT_SCALE = 1.000              # every model is multiplied by this (a continuum placement check; 1 = trust the normalisation)
 
-BAND_OFFSET = 0               # dex; None or 0: no band
+BAND_OFFSET = 0.1             # dex; None or 0: no band
 SHOW_WITHOUT = True           # also the model without ELEMENT
 EXTRA_RATIOS = []             # e.g. [4, 20]: more 12C/13C at the nominal A(ELEMENT)
 EXTRA_ABUNDANCES = []         # e.g. [7.0, 7.8]: more A(ELEMENT) at the nominal 12C/13C
-# EXCLUDE = [(4934.70, 4934.98), (4935.30, 4935.50)]                  # [(lo, hi), ...] left out of chi^2 / rms and of the fit (shaded), e.g. a bad pixel or Mg b
-EXCLUDE = []                  # [(lo, hi), ...] left out of chi^2 / rms and of the fit (shaded), e.g. a bad pixel or Mg b
-INCLUDE = None                # None: all of RANGE in chi^2; else only these [(lo, hi), ...] (minus EXCLUDE), e.g. the
-# INCLUDE = [(4933.7, 4934.4)]                # None: all of RANGE in chi^2; else only these [(lo, hi), ...] (minus EXCLUDE), e.g. the
-INCLUDE = [(4553.6, 4554.3)]                # None: all of RANGE in chi^2; else only these [(lo, hi), ...] (minus EXCLUDE), e.g. the
-                              # weaker, unsaturated part of a band. The plot still shows all of RANGE
 
 MODE = "fit"                # "synth": the models above, nothing fitted; "fit": fit the chi^2 pixels (see the top)
-FIT = dict(abundance=False, c12_c13=False, f_odd=False, rv=True, broadening=True, continuum=False)   # what the fit varies
+FIT = dict(abundance=False, c12_c13=False, f_odd=True, rv=True, broadening=False, continuum=True)   # what the fit varies
 RATIO_GRID = (3, 5, 8, 12, 20, 35, 60, 90, 150)   # 12C/13C values when c12_c13 is free
 F_ODD_GRID = (0.01, 0.03, 0.05, 0.08, 0.10, 0.13, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.50, 0.60, 0.80, 0.99)   # f_odd values when f_odd is free (s-process ~0.11, solar 0.18,
                                                           # r-process ~0.46)
@@ -175,6 +182,16 @@ YLIM = (None, 1.05)           # flux axis of the spectrum panels (None: automati
 RESID_YLIM = 0.10             # residual panels: +/- this
 
 WITHOUT = -20.0               # abundance that removes ELEMENT's lines and molecules
+
+
+# ELEMENT, RANGE, INCLUDE, EXCLUDE follow from REGION. Done at import, so that the worker processes see the same values.
+if REGION not in REGIONS:
+    raise SystemExit(f"REGION {REGION!r} is not in REGIONS (have {list(REGIONS)})")
+_REG = REGIONS[REGION]
+ELEMENT = _REG["element"]
+RANGE = tuple(CUSTOM_RANGE if CUSTOM_RANGE is not None else _REG["range"])
+INCLUDE = _REG.get("include")
+EXCLUDE = list(_REG.get("exclude") or [])
 
 
 # ---------------------------------------------------------------------------
@@ -660,11 +677,13 @@ def main() -> None:
         return a - SOLAR_TS[ELEMENT] - feh
 
     mode = "NLTE" if NLTE == "T" else "LTE"
-    tag = f"{time.strftime('%Y%m%d_%H%M%S')}_{ELEMENT}_{lo:.0f}-{hi:.0f}" + ("_fit" if MODE == "fit" else "")
-    outdir = RUNS_DIR / SELECTED_STAR / "synthesis" / tag
+    tag = (f"{time.strftime('%Y%m%d_%H%M%S')}_{lo:.0f}-{hi:.0f}" + ("_fit" if MODE == "fit" else "")
+           + (f"_{LABEL.strip().replace(' ', '_')}" if LABEL.strip() else ""))
+    outdir = RUNS_DIR / SELECTED_STAR / "synthesis" / ELEMENT / REGION / tag
     outdir.mkdir(parents=True)
     here = Path(__file__)
-    for f in (here, here.with_name("element_line_fit.py"), here.with_name("fe_line_fit.py")):
+    for f in (here, here.with_name("element_line_fit.py"), here.with_name("fe_line_fit.py"), here.with_name("interp_nlte_4.py"),
+              here.with_name("find_stellar_parameters")):
         shutil.copy2(f, outdir / f.name)
 
     ratio_txt = f"{cfg.c12_c13:g}" if cfg.c12_c13 is not None else "solar"
@@ -826,7 +845,7 @@ def main() -> None:
     np.savetxt(outdir / "synth.csv", np.column_stack(list(cols.values())), delimiter=",", comments="",
                header=",".join(cols), fmt=["%.4f", "%.6f", "%d"] + ["%.6f"] * len(flux))
     summary = dict(
-        star=SELECTED_STAR, range=[lo, hi], element=ELEMENT, nlte=NLTE == "T", teff=teff, logg=logg, vmic=vmic,
+        star=SELECTED_STAR, region=REGION, label=LABEL.strip() or None, range=[lo, hi], element=ELEMENT, nlte=NLTE == "T", teff=teff, logg=logg, vmic=vmic,
         feh_atmosphere=feh, mass=mass, atmosphere=atm.atm.name, broadening=broad, broad_profile=profile,
         mode=MODE, rv_shift=RV_SHIFT, cont_scale=CONT_SCALE, A_nominal=a0, xfe_nominal=round(xfe(a0), 3),
         solar_abundance_scale="asp2007 (Turbospectrum default)", c12_c13=cfg.c12_c13,
@@ -848,6 +867,8 @@ def main() -> None:
         summary["fit"] = dict(fit, xfe=round(xfe(fit["A"]), 4), rv_total_kms=round(RV_SHIFT + fit["dv_kms"], 3))
     (outdir / "summary.yaml").write_text(yaml.dump(summary, sort_keys=False))
     print(f"Plot: {outdir / 'region.png'}")
+    from organise_synthesis import write_index           # the element's INDEX.csv, with this run in it
+    print(f"Index: {write_index(outdir.parent.parent)}")
 
 
 if __name__ == "__main__":
