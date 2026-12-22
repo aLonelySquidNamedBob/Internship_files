@@ -15,11 +15,12 @@ HD115444:
     NLTE_element: "Fe"
     NLTE_abundance: 4.48
 
-    teff: null
-    logg: null
-    feoh: null
-    vmic: null
-    vmac: null
+    teff: 4550
+    logg: 0.92
+    feoh: -3.00
+    vmic: 1.20
+    vmac: 6.7
+    vmac_profile: gauss
 
     molecular_line_lists:
       - "CC"
